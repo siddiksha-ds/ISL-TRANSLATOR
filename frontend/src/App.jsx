@@ -1,5 +1,5 @@
 
-import { useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import "./App.css";
 
 function App() {
@@ -9,12 +9,32 @@ function App() {
   const [translatedText, setTranslatedText] = useState("");
 
   const [recognizedText, setRecognizedText] = useState("");
+  const [sentence, setSentence] = useState([]);
   const [confidence, setConfidence] = useState(null);
   const [recognizing, setRecognizing] = useState(false);
   const [recognitionMessage, setRecognitionMessage] = useState("");
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const avatarFrameRef = useRef(null);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+useEffect(() => {
+  if (!recognizedText.trim()) return;
+
+  const speech = new SpeechSynthesisUtterance(recognizedText);
+  speech.lang = "en-IN";
+  speech.rate = 0.9;
+
+  speech.onstart = () => setIsSpeaking(true);
+  speech.onend = () => setIsSpeaking(false);
+  speech.onerror = () => setIsSpeaking(false);
+
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(speech);
+
+  return () => window.speechSynthesis.cancel();
+}, [recognizedText]);
 
   const startCamera = async () => {
     try {
@@ -83,7 +103,7 @@ function App() {
       formData.append("file", blob, "webcam.jpg");
 
       const response = await fetch(
-        "http://localhost:8000/predict-sign",
+        "http://127.0.0.1:8000/predict-sign",
         {
           method: "POST",
           body: formData,
@@ -99,26 +119,38 @@ function App() {
       if (data.success) {
         setRecognizedText(data.prediction);
         setConfidence(data.confidence);
+        setSentence((previous) => [...previous, data.prediction]);
         setRecognitionMessage(data.message);
+
       } else {
         setRecognizedText("");
         setConfidence(null);
         setRecognitionMessage(data.message || "Sign not recognized.");
       }
     } catch (error) {
-      console.error("Recognition error:", error);
-      setRecognitionMessage(
-        "Recognition failed. Check whether the backend is running."
-      );
-    } finally {
+  console.error("Recognition error:", error);
+  setRecognitionMessage("Recognition failed: " + error.message);
+} finally {
       setRecognizing(false);
     }
   };
 
+  // Send typed text to the 3D avatar
   const sendMessage = () => {
-    if (!message.trim()) return;
+    const cleanText = message.trim();
 
-    setTranslatedText(message);
+    if (!cleanText) return;
+
+    setTranslatedText(cleanText);
+
+    avatarFrameRef.current?.contentWindow?.postMessage(
+      {
+        type: "ISL_TRANSLATE_TEXT",
+        text: cleanText,
+      },
+      "http://localhost:3000"
+    );
+
     setMessage("");
   };
 
@@ -220,6 +252,17 @@ function App() {
                   {recognizedText ? (
                     <>
                       <h2>{recognizedText}</h2>
+                      <button
+  className="primary-btn"
+  onClick={() => {
+    window.speechSynthesis.cancel();
+    const speech = new SpeechSynthesisUtterance(recognizedText);
+    speech.lang = "en-IN";
+    window.speechSynthesis.speak(speech);
+  }}
+>
+  🔊 Speak Again
+</button>
                       <p>
                         Confidence:{" "}
                         {confidence !== null
@@ -234,10 +277,41 @@ function App() {
                   )}
                 </div>
 
-                <p className="info-text">
+                <div className="info-text"></div>
+                  {sentence.length > 0 && (
+  <div className="output-box">
+    <h3>📝 Complete Sentence</h3>
+    <h2>{sentence.join(" ")}</h2>
+    <button
+  className="primary-btn"
+  onClick={() => {
+    const speech = new SpeechSynthesisUtterance(
+      sentence.join(" ")
+    );
+    speech.lang = "en-IN";
+    speech.rate = 0.9;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(speech);
+  }}
+>
+  🔊 Speak Complete Sentence
+  <button
+  className="secondary-btn"
+  onClick={() => {
+    setSentence([]);
+    setRecognizedText("");
+    setConfidence(null);
+    window.speechSynthesis.cancel();
+  }}
+>
+  🗑️ Clear Sentence
+</button>
+</button>
+  </div>
+)}
                   {recognitionMessage ||
                     "Start your camera and click Recognize Sign."}
-                </p>
+                
               </div>
             </div>
           </section>
@@ -257,20 +331,32 @@ function App() {
                 onChange={(e) => setMessage(e.target.value)}
               />
 
-              <button className="primary-btn" onClick={sendMessage}>
+              <button
+                className="primary-btn"
+                onClick={sendMessage}
+                disabled={!message.trim()}
+              >
                 Convert to Sign
               </button>
 
               <div className="avatar-box">
                 <h3>🤟 Sign Language Avatar</h3>
 
-                {translatedText ? (
+                {translatedText && (
                   <p>Your message: {translatedText}</p>
-                ) : (
-                  <p>Your sign language avatar will appear here.</p>
                 )}
 
-                <small>3D avatar integration will be added later.</small>
+                <iframe
+                  ref={avatarFrameRef}
+                  src="http://localhost:3000"
+                  title="ISL 3D Avatar"
+                  style={{
+                    width: "100%",
+                    height: "500px",
+                    border: "none",
+                    borderRadius: "12px",
+                  }}
+                />
               </div>
             </div>
           </section>
